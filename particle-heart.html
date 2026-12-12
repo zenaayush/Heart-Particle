@@ -1,0 +1,290 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Heart</title>
+  <style>
+    * {
+      margin: 0;
+      padding: 0;
+      box-sizing: border-box;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #070006;
+      touch-action: none;
+    }
+
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="canvas"></canvas>
+
+  <script>
+    const canvas = document.getElementById("canvas");
+    const ctx = canvas.getContext("2d");
+
+    let width, height, size;
+    let particles = [];
+    let startTime = null;
+    let lastTime = null;
+
+    const BUILD_TIME = 6000;   // roughly how long the heart takes to form
+    const COLORS = 6;          // a few shades of pink/red is enough
+
+    let pointer = { x: -1000, y: -1000 };
+    let dots = [];             // pre-drawn dot images, one per color
+    let glowImage = null;
+
+
+    function setupCanvas() {
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      width = window.innerWidth;
+      height = window.innerHeight;
+
+      canvas.width = width * dpr;
+      canvas.height = height * dpr;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+      // scale the heart to fit whatever screen we're on
+      size = Math.min(width, height) / 38;
+
+      makeGlow();
+    }
+
+
+    // Drawing arcs for thousands of particles every frame is slow,
+    // so draw each colored dot once and just stamp it with drawImage.
+    function makeDots() {
+      for (let i = 0; i < COLORS; i++) {
+        const dot = document.createElement("canvas");
+        const s = 16;
+        dot.width = dot.height = s;
+        const c = dot.getContext("2d");
+
+        // plain solid circle, keeps the particles crisp and fine
+        const hue = 330 + (i / COLORS) * 30;
+        const light = 55 + (i % 3) * 10;
+        c.fillStyle = `hsl(${hue}, 100%, ${light}%)`;
+        c.beginPath();
+        c.arc(s / 2, s / 2, s / 2 - 1, 0, Math.PI * 2);
+        c.fill();
+
+        dots.push(dot);
+      }
+    }
+
+
+    // soft glow behind the heart, also drawn once
+    function makeGlow() {
+      const r = size * 17;
+      glowImage = document.createElement("canvas");
+      glowImage.width = glowImage.height = r * 2;
+      const c = glowImage.getContext("2d");
+      const g = c.createRadialGradient(r, r, 0, r, r, r);
+      g.addColorStop(0, "rgba(255, 40, 100, 0.09)");
+      g.addColorStop(1, "rgba(255, 40, 100, 0)");
+      c.fillStyle = g;
+      c.fillRect(0, 0, r * 2, r * 2);
+    }
+
+
+    // classic heart curve, t goes from 0 to 2PI
+    function heartShape(t) {
+      const x = 16 * Math.pow(Math.sin(t), 3);
+      const y = 13 * Math.cos(t) - 5 * Math.cos(2 * t) - 2 * Math.cos(3 * t) - Math.cos(4 * t);
+      return { x: x, y: -y };
+    }
+
+
+    // outline as a polygon, used to check if a point is inside the heart
+    const outline = [];
+    for (let i = 0; i < 120; i++) {
+      outline.push(heartShape((i / 120) * Math.PI * 2));
+    }
+
+    function isInside(x, y) {
+      let inside = false;
+      for (let i = 0, j = outline.length - 1; i < outline.length; j = i++) {
+        const a = outline[i], b = outline[j];
+        if ((a.y > y) !== (b.y > y) && x < ((b.x - a.x) * (y - a.y)) / (b.y - a.y) + a.x) {
+          inside = !inside;
+        }
+      }
+      return inside;
+    }
+
+    // pick random points in a box until one lands inside,
+    // this spreads them evenly instead of bunching up in the middle
+    function randomPointInside() {
+      while (true) {
+        const x = (Math.random() * 2 - 1) * 16;
+        const y = -17 + Math.random() * 29;
+        if (isInside(x, y)) return { x: x * 0.95, y: y * 0.95 };
+      }
+    }
+
+
+    function createParticles() {
+      particles = [];
+
+      // fewer particles on small screens so phones don't struggle
+      let count = Math.floor((width * height) / 500);
+      count = Math.max(1200, Math.min(count, 3000));
+
+      for (let i = 0; i < count; i++) {
+        const t = Math.random() * Math.PI * 2;
+        const point = heartShape(t);
+        const onEdge = Math.random() < 0.5;
+        let r, delay;
+
+        if (onEdge) {
+          // outline goes first, tracing around from the top
+          r = 1 - Math.random() * 0.06;
+          delay = (t / (Math.PI * 2)) * 2400 + Math.random() * 300;
+        } else {
+          // then the inside slowly fills up
+          const inside = randomPointInside();
+          point.x = inside.x;
+          point.y = inside.y;
+          r = 1;
+          delay = 2400 + Math.random() * 2600;
+        }
+
+        particles.push({
+          hx: point.x * r,
+          hy: point.y * r,
+          x: Math.random() * width,
+          y: Math.random() * height,
+          vx: 0,
+          vy: 0,
+          driftX: (Math.random() - 0.5) * 20,
+          driftY: (Math.random() - 0.5) * 20,
+          delay: delay,
+          size: Math.random() * 2.2 + 0.8,
+          dot: dots[Math.floor(Math.random() * COLORS)],
+          blink: Math.random() * 10
+        });
+      }
+    }
+
+
+    function draw(now) {
+      if (!startTime) startTime = now;
+      if (!lastTime) lastTime = now;
+
+      // time since last frame, capped so a tab switch doesn't make things jump
+      const dt = Math.min((now - lastTime) / 1000, 0.05);
+      lastTime = now;
+      const elapsed = now - startTime;
+
+      // these keep the motion the same speed on 60Hz, 120Hz, whatever
+      const pull = 1 - Math.pow(1 - 0.06, dt * 60);
+      const friction = Math.pow(0.85, dt * 60);
+
+      ctx.globalCompositeOperation = "source-over";
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = "rgba(7, 0, 6, 0.3)";
+      ctx.fillRect(0, 0, width, height);
+      ctx.globalCompositeOperation = "lighter";
+
+      const centerX = width / 2;
+      const centerY = height / 2 - size;
+      const pushRadius = size * 4;
+      const pushRadiusSq = pushRadius * pushRadius;
+
+      // fade the glow in near the end
+      if (elapsed > BUILD_TIME - 2000) {
+        ctx.globalAlpha = Math.min((elapsed - (BUILD_TIME - 2000)) / 2000, 1);
+        ctx.drawImage(glowImage, centerX - glowImage.width / 2, centerY - glowImage.height / 2);
+      }
+
+      for (let i = 0; i < particles.length; i++) {
+        const p = particles[i];
+
+        if (elapsed > p.delay) {
+          // ease toward its spot in the heart
+          const targetX = centerX + p.hx * size;
+          const targetY = centerY + p.hy * size;
+          p.x += (targetX - p.x) * pull;
+          p.y += (targetY - p.y) * pull;
+        } else {
+          // not its turn yet, just float around
+          p.x += p.driftX * dt;
+          p.y += p.driftY * dt;
+          if (p.x < 0 || p.x > width) p.driftX *= -1;
+          if (p.y < 0 || p.y > height) p.driftY *= -1;
+        }
+
+        // push away from the finger / mouse
+        const dx = p.x - pointer.x;
+        const dy = p.y - pointer.y;
+        const distSq = dx * dx + dy * dy;
+
+        if (distSq < pushRadiusSq && distSq > 0.01) {
+          const dist = Math.sqrt(distSq);
+          const force = (pushRadius - dist) / pushRadius;
+          p.vx += (dx / dist) * force * 300 * dt;
+          p.vy += (dy / dist) * force * 300 * dt;
+        }
+
+        p.vx *= friction;
+        p.vy *= friction;
+        p.x += p.vx;
+        p.y += p.vy;
+
+        p.blink += dt * 3;
+        ctx.globalAlpha = 0.6 + Math.sin(p.blink) * 0.3;
+        ctx.drawImage(p.dot, p.x - p.size / 2, p.y - p.size / 2, p.size, p.size);
+      }
+
+      requestAnimationFrame(draw);
+    }
+
+
+    // mouse
+    window.addEventListener("mousemove", (e) => {
+      pointer.x = e.clientX;
+      pointer.y = e.clientY;
+    });
+    window.addEventListener("mouseout", () => {
+      pointer.x = -1000;
+      pointer.y = -1000;
+    });
+
+    // touch
+    function onTouch(e) {
+      pointer.x = e.touches[0].clientX;
+      pointer.y = e.touches[0].clientY;
+    }
+    window.addEventListener("touchstart", onTouch, { passive: true });
+    window.addEventListener("touchmove", onTouch, { passive: true });
+    window.addEventListener("touchend", () => {
+      pointer.x = -1000;
+      pointer.y = -1000;
+    });
+
+    // wait for the resize to settle before redoing the canvas
+    let resizeTimer;
+    window.addEventListener("resize", () => {
+      clearTimeout(resizeTimer);
+      resizeTimer = setTimeout(setupCanvas, 150);
+    });
+
+
+    makeDots();
+    setupCanvas();
+    createParticles();
+    requestAnimationFrame(draw);
+  </script>
+</body>
+</html>
